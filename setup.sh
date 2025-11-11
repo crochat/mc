@@ -22,7 +22,7 @@ if [ "$(command -v mc)" != "" ]; then
 		if [ "$usercheck" != "" ]; then
 			usergroup=$(groups $user|awk '{print $3}')
 			sudo cp -r theme-enlightment/home/user/.config /home/$user/
-			sudo chown -R $user.$usergroup /home/$user/.config
+			sudo chown -R $user:$usergroup /home/$user/.config
 			if [ "$(awk '/TERM=/' /home/$user/.bashrc)" = "" ]; then
 				sudo sed -i '0,/^$/ s/^$/TERM=screen-256color\n/' /home/$user/.bashrc
 			fi
