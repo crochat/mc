@@ -135,12 +135,25 @@ install_mc_extensions() {
 }
 
 # Install bin/ssh as /usr/local/bin/ssh: lets mc shell links (sh://) use ssh hosts that become root
-# through a sudo RemoteCommand. Every other ssh call is passed unchanged to the real client.
-# Never replaces an /usr/local/bin/ssh that is not ours (e.g. a locally built OpenSSH).
+# through sudo (sudo_AT_* aliases). Every other ssh call is passed unchanged to the real client.
+# Only installed when a real ssh client exists, so `command -v ssh` never finds a wrapper alone
+# (a previously installed wrapper is removed then). Never replaces an /usr/local/bin/ssh that is
+# not ours (e.g. a locally built OpenSSH).
 install_ssh_wrapper() {
-	local target=/usr/local/bin/ssh
-	if [ -e "$target" ] && ! grep -q 'mc-custom ssh wrapper' "$target" 2>/dev/null; then
+	local target=/usr/local/bin/ssh marker='mc-custom ssh wrapper' candidate real=
+	if [ -e "$target" ] && ! grep -q "$marker" "$target" 2>/dev/null; then
 		echo "Skipping ssh wrapper: $target already exists and is not ours" >&2
+		return 0
+	fi
+	for candidate in $(type -ap ssh); do
+		if ! grep -q "$marker" "$candidate" 2>/dev/null; then
+			real=$candidate
+			break
+		fi
+	done
+	if [ -z "$real" ]; then
+		echo "Skipping ssh wrapper: no ssh client installed (re-run the setup after installing one)" >&2
+		[ -e "$target" ] && $SUDO rm -f "$target"
 		return 0
 	fi
 	$SUDO mkdir -p /usr/local/bin

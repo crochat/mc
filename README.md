@@ -38,10 +38,22 @@ Name such an entry `sudo_AT_<host>` (the convention the wrapper recognizes) and 
         RequestTTY force
         RemoteCommand sudo -i
 
-`setup.sh` installs `bin/ssh` as `/usr/local/bin/ssh` (never over an existing non-mc-custom file). When ssh is started
+`setup.sh` installs `bin/ssh` as `/usr/local/bin/ssh`, only when a real ssh client is installed (otherwise it removes
+a previously installed wrapper, so `command -v ssh` never finds a wrapper alone) and never over an existing
+non-mc-custom file. Re-run the setup after installing an ssh client. When ssh is started
 by mc for a shell link to a `sudo_AT_*` alias, the wrapper adds `-o RemoteCommand=none -o RequestTTY=no` and runs
 mc's command through `sudo -n -H -u <user> /bin/sh -c 'cd; <mc command>'`. Every other ssh call is passed unchanged
-to the real client (next `ssh` in `PATH`). The same `Host` entry keeps working for interactive ssh.
+to the real client: the next `ssh` in `PATH` after the wrapper's own entry (other copies of the wrapper skipped,
+so no loop with a user's own ssh wrapper placed before it). The same `Host` entry keeps working for interactive ssh.
+
+Transparency guarantees for every call that is not rewritten (checked by the tests below):
+- the real client is started with `exec`: same PID, signals, file descriptors, tty, stdin/stdout/stderr and exit code;
+- arguments are passed byte for byte (`"$@"`), never parsed nor evaluated; the wrapper's own variables are
+  prefixed `_mcssh_` and never exported, so no caller variable is changed;
+- known residual differences, both from `/bin/sh` itself: it exports `PWD` when the caller did not, and bash or
+  busybox as `/bin/sh` change `SHLVL`; ssh only sends them if both `SendEnv` and the server's `AcceptEnv` allow it;
+- cost: about 2 ms per call (one `/bin/sh` start);
+- `scp`, `sftp` and `ProxyJump` start `/usr/bin/ssh` by its full path and never go through the wrapper.
 
 - Target user: root, or the one a sudo `RemoteCommand` names (`sudo -u user`, `-iu user`, `--user=user`, `sudo su - user`).
 - The remote sudo must not ask for a password (`NOPASSWD`, at least for `/bin/sh`) nor require a tty (`requiretty`);
@@ -53,5 +65,16 @@ to the real client (next `ssh` in `PATH`). The same `Host` entry keeps working f
 `tests/run.sh [name...]` runs `setup.sh` twice in disposable Docker containers (Debian, Ubuntu, Fedora, Rocky 9
 with dnf and yum, openSUSE Leap, Arch, Alpine) and checks the deployed files, plus an end-to-end test that
 opens a `.war` in mc (driven through tmux) and `tests/ssh-wrapper.sh`. The repository is mounted read-only; nothing changes on the host.
-`tests/ssh-wrapper.sh` also runs alone on the host (needs mc and tmux): it starts mc on `sh://` paths with a fake
-ssh client behind the wrapper and checks the rewritten arguments, without any network access.
+In the containers, the setup first runs without any ssh client (no wrapper must be installed), then with the
+distribution's client (the installed wrapper must answer `ssh -V`, `ssh -G` and errors exactly as the real client).
+
+`tests/ssh-wrapper.sh` also runs alone on the host (needs mc and tmux), without any network access: it starts mc on
+`sh://` paths with a fake ssh client behind the wrapper and checks the rewritten arguments, then checks that calls
+not rewritten reach the client unchanged (arguments byte for byte, environment, working directory, binary stdin,
+PID, exit code) and PATH oddities (directory named ssh, wrapper copies, a user's wrapper before it, no client).
+
+`tests/ssh-e2e.sh` (needs docker, ssh, scp, sftp, rsync, git, mc, tmux) uses the host's real OpenSSH client against
+a disposable sshd container: remote commands, exit codes, binary stdin/stdout, stderr, forced tty, errors,
+ProxyJump, port forwarding, multiplexing, scp, sftp, rsync and git are each run directly and through the wrapper,
+and must give identical results; then mc shell links are opened on a normal alias and on `sudo_AT_` aliases.
+The client configuration is passed with `-F`: the user's `~/.ssh` is never read nor written.

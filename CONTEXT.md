@@ -23,6 +23,15 @@ wrapper) with `setup.sh` on common Linux distributions, tested in disposable con
   alias `sudo_AT_box`, `RequestTTY force` + `RemoteCommand sudo -i`: mc lists `/root` as root through the wrapper, fails without it;
   with a password-requiring sudoer the link fails cleanly ("sudo: a password is required").
 
+- Transparency (2026-12-15): calls not rewritten give identical results directly and through the wrapper
+  (`tests/ssh-e2e.sh`: 19 ssh uses against a real sshd; `tests/ssh-wrapper.sh`: byte-level arguments, environment,
+  stdin, PID, exit code; containers: real client of 8 distributions). Overhead about 2 ms per call.
+- Pitfalls found while hardening: a "first other ssh in PATH" lookup loops with a user wrapper placed before ours
+  (fixed: next ssh after our own PATH entry); Fedora merges sbin into bin (`/usr/local/sbin/ssh` is the same
+  file, compare with `-ef`); minimal images lack `cmp` (tests use `cksum`); ssh keeps the first value read for
+  an option (specific `Host` blocks first); `scp`, `sftp` and `ProxyJump` use `/usr/bin/ssh` by full path.
+- Residual differences, from `/bin/sh` itself: `PWD` exported when absent, `SHLVL` changed by bash/busybox.
+
 ## Open issues / next steps
 - No support for a sudo password in shell links (would need an askpass mechanism outside mc's protocol).
 - BASE initialized (claude-code, agents-md); no project-specific agent or process yet. `routing.fallback` was removed

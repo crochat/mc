@@ -16,79 +16,98 @@
 # The remote sudo must not ask for a password (NOPASSWD) nor require a tty (requiretty).
 # Every other call goes to the real ssh unchanged. Set MC_SSH_SUDO=0 to disable the rewriting.
 
-# Find the real ssh: the first one in PATH that is not this script.
-real=
-IFS_SAVE=$IFS
-IFS=:
-for dir in $PATH; do
-	if [ -x "$dir/ssh" ] && ! [ "$dir/ssh" -ef "$0" ]; then
-		real=$dir/ssh
-		break
-	fi
+# Every variable is prefixed with _mcssh_: an unprefixed name could overwrite a variable exported by
+# the caller, which the real ssh would then inherit. IFS and globbing are never touched.
+
+# Find the real ssh: the next one in PATH after this script's own entry, as a wrapper should (so an
+# ssh wrapper of the user's placed before this one, and calling ssh again, cannot make a loop), with
+# the shell's rules (executable regular file, empty entry = .). Other copies of this script are
+# skipped too. If this script is not in PATH (called by its full path), the first other ssh is used.
+_mcssh_real=
+for _mcssh_pass in after-self any; do
+	_mcssh_seen=no
+	[ "$_mcssh_pass" = any ] && _mcssh_seen=yes
+	_mcssh_path=$PATH:
+	while [ -n "$_mcssh_path" ]; do
+		_mcssh_dir=${_mcssh_path%%:*}
+		_mcssh_path=${_mcssh_path#*:}
+		_mcssh_cand=${_mcssh_dir:-.}/ssh
+		[ -f "$_mcssh_cand" ] && [ -x "$_mcssh_cand" ] || continue
+		if [ "$_mcssh_cand" -ef "$0" ]; then
+			_mcssh_seen=yes
+			continue
+		fi
+		[ "$_mcssh_seen" = yes ] || continue
+		_mcssh_l1= _mcssh_l2=
+		{ IFS= read -r _mcssh_l1; IFS= read -r _mcssh_l2; } <"$_mcssh_cand" 2>/dev/null
+		case $_mcssh_l1$_mcssh_l2 in
+			'#!'*'mc-custom ssh wrapper'*) continue ;;
+		esac
+		_mcssh_real=$_mcssh_cand
+		break 2
+	done
 done
-IFS=$IFS_SAVE
-if [ -z "$real" ]; then
-	echo "ssh: real ssh client not found in PATH" >&2
+if [ -z "$_mcssh_real" ]; then
+	echo "ssh: command not found (mc-custom wrapper: no real ssh client in PATH)" >&2
 	exit 127
 fi
 
 # Fast path: anything that is not an mc shell link connection to a sudo_AT_* host alias.
-eval "last=\${$#}"
-host=
-[ $# -ge 2 ] && eval "host=\${$(($# - 1))}"
-case $last in
-	'echo SHELL:; /bin/sh' | 'echo FISH:; /bin/sh') mc_call=yes ;;
-	*) mc_call=no ;;
+_mcssh_mc=no
+eval "_mcssh_last=\${$#}"
+case $_mcssh_last in
+	'echo SHELL:; /bin/sh' | 'echo FISH:; /bin/sh')
+		eval "_mcssh_host=\${$(($# - 1))}"
+		case ${_mcssh_host#*@} in
+			sudo_AT_?*) _mcssh_mc=yes ;;
+		esac
+		;;
 esac
-case ${host#*@} in
-	sudo_AT_?*) ;;
-	*) mc_call=no ;;
-esac
-if [ "${MC_SSH_SUDO:-1}" = 0 ] || [ "$mc_call" = no ] \
+if [ "$_mcssh_mc" = no ] || [ "${MC_SSH_SUDO:-1}" = 0 ] \
 	|| [ "$(cat "/proc/$PPID/comm" 2>/dev/null)" != mc ]; then
-	exec "$real" "$@"
+	exec "$_mcssh_real" "$@"
 fi
 
-# Split the arguments: options and host stay in "$@", mc's command goes to $last.
-n=$#
-i=0
-for arg do
-	i=$((i + 1))
-	[ "$i" -eq 1 ] && set --
-	[ "$i" -lt "$n" ] && set -- "$@" "$arg"
+# Split the arguments: options and host stay in "$@", mc's command goes to $_mcssh_last.
+_mcssh_n=$#
+_mcssh_i=0
+for _mcssh_arg do
+	_mcssh_i=$((_mcssh_i + 1))
+	[ "$_mcssh_i" -eq 1 ] && set --
+	[ "$_mcssh_i" -lt "$_mcssh_n" ] && set -- "$@" "$_mcssh_arg"
 done
 
 # The RemoteCommand only tells the target user; anything but a sudo command means root.
-remote=$("$real" -G "$@" 2>/dev/null | sed -n 's/^remotecommand //p')
-case $remote in
+_mcssh_remote=$("$_mcssh_real" -G "$@" </dev/null 2>/dev/null | sed -n 's/^remotecommand //p')
+case $_mcssh_remote in
 	sudo | sudo\ * | */sudo | */sudo\ *) ;;
-	*) remote= ;;
+	*) _mcssh_remote= ;;
 esac
 
-user=root
-su=no
-expect_user=no
+_mcssh_user=root
+_mcssh_su=no
+_mcssh_expect=no
 set -f
-for word in $remote; do
-	if [ "$expect_user" = yes ]; then
-		user=$word
-		expect_user=no
+for _mcssh_word in $_mcssh_remote; do
+	if [ "$_mcssh_expect" = yes ]; then
+		_mcssh_user=$_mcssh_word
+		_mcssh_expect=no
 		continue
 	fi
-	case $word in
+	case $_mcssh_word in
 		sudo | */sudo) ;;
-		su | */su) su=yes ;;
-		--user=*) user=${word#--user=} ;;
-		--user) expect_user=yes ;;
+		su | */su) _mcssh_su=yes ;;
+		--user=*) _mcssh_user=${_mcssh_word#--user=} ;;
+		--user) _mcssh_expect=yes ;;
 		--*) ;;
-		-*u) [ "$su" = no ] && expect_user=yes ;;
-		-*u?*) [ "$su" = no ] && user=${word#*u} ;;
+		-*u) [ "$_mcssh_su" = no ] && _mcssh_expect=yes ;;
+		-*u?*) [ "$_mcssh_su" = no ] && _mcssh_user=${_mcssh_word#*u} ;;
 		-*) ;;
-		*) [ "$su" = yes ] && user=$word ;;
+		*) [ "$_mcssh_su" = yes ] && _mcssh_user=$_mcssh_word ;;
 	esac
 done
 set +f
 
-quoted=$(printf '%s' "$last" | sed "s/'/'\\\\''/g")
-exec "$real" -o RemoteCommand=none -o RequestTTY=no "$@" \
-	"sudo -n -H -u $user /bin/sh -c 'cd; $quoted'"
+_mcssh_cmd=$(printf '%s' "$_mcssh_last" | sed "s/'/'\\\\''/g")
+exec "$_mcssh_real" -o RemoteCommand=none -o RequestTTY=no "$@" \
+	"sudo -n -H -u $_mcssh_user /bin/sh -c 'cd; $_mcssh_cmd'"

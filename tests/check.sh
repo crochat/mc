@@ -10,9 +10,19 @@ check() { # label, value, expected (extended regex)
 
 (useradd -m tester || adduser -D tester) >/dev/null 2>&1
 cp -r /src /tmp/mc
+# First run without any ssh client when the image has none: the wrapper must not be installed then
+# (`command -v ssh` must never find a wrapper alone). The client is installed before the second run.
+if command -v ssh >/dev/null 2>&1; then had_ssh=yes; else had_ssh=no; fi
 bash /tmp/mc/setup.sh >/tmp/setup.log 2>&1
 rc=$?
+[ -e /usr/local/bin/ssh ] && wrapper_alone=yes || wrapper_alone=no
+if command -v apt-get >/dev/null 2>&1; then ssh_pkg=openssh-client
+elif command -v pacman >/dev/null 2>&1; then ssh_pkg=openssh
+elif command -v apk >/dev/null 2>&1; then ssh_pkg=openssh-client
+else ssh_pkg=openssh-clients; fi
+bash -c ". /tmp/mc/setup.sh; command -v ssh >/dev/null || pkg_install $ssh_pkg" >>/tmp/setup.log 2>&1
 bash /tmp/mc/setup.sh >>/tmp/setup.log 2>&1
+real_ssh=$(for c in /usr/bin/ssh /bin/ssh; do [ -x "$c" ] && echo "$c" && break; done)
 
 if [ -f /etc/mc/mc.ext.ini ]; then ext=/etc/mc/mc.ext.ini; else ext=/etc/mc/mc.ext; fi
 helper=$(sed -n '/BEGIN mc-custom/,/END mc-custom/p' "$ext" 2>/dev/null | grep -o '/[^ ]*archive\.sh' | head -n 1)
@@ -26,7 +36,13 @@ check "archive.sh helper" "$helper" '^/.+'
 check "helper is executable" "$([ -n "$helper" ] && [ -x "$helper" ] && echo yes || echo no)" '^yes$'
 check "skin" "$(ls /usr/share/mc/skins/enlightment256.ini 2>/dev/null)" '.'
 check "user config owner" "$(stat -c %U /home/tester/.config/mc/ini 2>/dev/null)" '^tester$'
+[ "$had_ssh" = no ] && check "no wrapper without client" "$wrapper_alone" '^no$'
 check "ssh wrapper" "$(grep -l 'mc-custom ssh wrapper' /usr/local/bin/ssh 2>/dev/null)" '^/usr/local/bin/ssh$'
+# Fedora merges sbin into bin: /usr/local/sbin/ssh may be found first, as the same file.
+check "ssh found is the wrapper" "$([ "$(command -v ssh)" -ef /usr/local/bin/ssh ] && echo yes)" '^yes$'
+check "same ssh -V" "$([ "$(ssh -V 2>&1)" = "$("$real_ssh" -V 2>&1)" ] && ssh -V 2>&1)" '^OpenSSH'
+check "same ssh -G" "$([ "$(ssh -G -p 2222 -l u h 2>&1)" = "$("$real_ssh" -G -p 2222 -l u h 2>&1)" ] && echo same)" '^same$'
+check "same exit code (bad option)" "$(ssh -Z >/dev/null 2>&1; echo $?) $("$real_ssh" -Z >/dev/null 2>&1; echo $?)" '^255 255$'
 check "root config" "$(ls /root/.config/mc/ini 2>/dev/null)" '.'
 
 # End-to-end: open a .war in mc (inside tmux) and check its content (META-INF) is listed through uzip
