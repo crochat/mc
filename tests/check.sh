@@ -26,6 +26,7 @@ check "archive.sh helper" "$helper" '^/.+'
 check "helper is executable" "$([ -n "$helper" ] && [ -x "$helper" ] && echo yes || echo no)" '^yes$'
 check "skin" "$(ls /usr/share/mc/skins/enlightment256.ini 2>/dev/null)" '.'
 check "user config owner" "$(stat -c %U /home/tester/.config/mc/ini 2>/dev/null)" '^tester$'
+check "ssh wrapper" "$(grep -l 'mc-custom ssh wrapper' /usr/local/bin/ssh 2>/dev/null)" '^/usr/local/bin/ssh$'
 check "root config" "$(ls /root/.config/mc/ini 2>/dev/null)" '.'
 
 # End-to-end: open a .war in mc (inside tmux) and check its content (META-INF) is listed through uzip
@@ -42,6 +43,8 @@ if command -v tmux >/dev/null 2>&1; then
 	screen=$(tmux -S "$sock" capture-pane -p -t e2e)
 	tmux -S "$sock" kill-server >/dev/null 2>&1
 	check "mc opens .war (e2e)" "$(printf '%s\n' "$screen" | grep -c 'MANIFEST\|META-INF')" '^[1-9]'
+	sh /tmp/mc/tests/ssh-wrapper.sh /usr/local/bin/ssh
+	check "ssh wrapper through mc" "$?" '^0$'
 else
 	check "mc opens .war (e2e)" "tmux unavailable" '^$'
 fi

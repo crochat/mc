@@ -24,7 +24,34 @@ Re-running the setup refreshes the block; the original file is saved once with a
 Note: a user-level `~/.config/mc/mc.ext.ini` (or `mc.ext` for older mc) fully replaces the system file, so remove it to benefit from these rules.
 Re-run the setup after an mc package upgrade if it replaced the system extension file.
 
+## Shell links as root through sudo
+mc shell links (`sh://host`) run `ssh [options] host 'echo SHELL:; /bin/sh'` (`FISH:` before mc 4.8.27).
+That fails with a host where root cannot log in and the `~/.ssh/config` entry becomes root through sudo: ssh refuses
+a command line together with `RemoteCommand` ("Cannot execute command-line and remote command"), and a forced tty
+or an interactive `sudo -i` shell breaks mc's protocol.
+
+Name such an entry `sudo_AT_<host>` (the convention the wrapper recognizes) and open `sh://sudo_AT_<host>` in mc:
+
+    Host sudo_AT_myhost
+        HostName myhost
+        User admin
+        RequestTTY force
+        RemoteCommand sudo -i
+
+`setup.sh` installs `bin/ssh` as `/usr/local/bin/ssh` (never over an existing non-mc-custom file). When ssh is started
+by mc for a shell link to a `sudo_AT_*` alias, the wrapper adds `-o RemoteCommand=none -o RequestTTY=no` and runs
+mc's command through `sudo -n -H -u <user> /bin/sh -c 'cd; <mc command>'`. Every other ssh call is passed unchanged
+to the real client (next `ssh` in `PATH`). The same `Host` entry keeps working for interactive ssh.
+
+- Target user: root, or the one a sudo `RemoteCommand` names (`sudo -u user`, `-iu user`, `--user=user`, `sudo su - user`).
+- The remote sudo must not ask for a password (`NOPASSWD`, at least for `/bin/sh`) nor require a tty (`requiretty`);
+  otherwise the connection fails ("sudo: a password is required" on stderr) and mc stays on the local directory.
+- `/usr/local/bin` must come before `/usr/bin` in `PATH` (the default on common distributions).
+- `MC_SSH_SUDO=0` disables the rewriting.
+
 ## Tests
 `tests/run.sh [name...]` runs `setup.sh` twice in disposable Docker containers (Debian, Ubuntu, Fedora, Rocky 9
 with dnf and yum, openSUSE Leap, Arch, Alpine) and checks the deployed files, plus an end-to-end test that
-opens a `.war` in mc (driven through tmux). The repository is mounted read-only; nothing changes on the host.
+opens a `.war` in mc (driven through tmux) and `tests/ssh-wrapper.sh`. The repository is mounted read-only; nothing changes on the host.
+`tests/ssh-wrapper.sh` also runs alone on the host (needs mc and tmux): it starts mc on `sh://` paths with a fake
+ssh client behind the wrapper and checks the rewritten arguments, without any network access.

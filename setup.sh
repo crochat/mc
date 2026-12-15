@@ -134,6 +134,20 @@ install_mc_extensions() {
 	rm -f "$tmp" "$fragment"
 }
 
+# Install bin/ssh as /usr/local/bin/ssh: lets mc shell links (sh://) use ssh hosts that become root
+# through a sudo RemoteCommand. Every other ssh call is passed unchanged to the real client.
+# Never replaces an /usr/local/bin/ssh that is not ours (e.g. a locally built OpenSSH).
+install_ssh_wrapper() {
+	local target=/usr/local/bin/ssh
+	if [ -e "$target" ] && ! grep -q 'mc-custom ssh wrapper' "$target" 2>/dev/null; then
+		echo "Skipping ssh wrapper: $target already exists and is not ours" >&2
+		return 0
+	fi
+	$SUDO mkdir -p /usr/local/bin
+	$SUDO cp "$SCRIPT_DIR/bin/ssh" "$target"
+	$SUDO chmod 755 "$target"
+}
+
 # Add TERM=screen-256color at the first empty line of a .bashrc, unless TERM is already set.
 set_term() {
 	local bashrc=$1
@@ -156,6 +170,7 @@ main() {
 	$SUDO mkdir -p /usr/share/mc/skins
 	$SUDO cp "$theme/usr/share/mc/skins/enlightment256.ini" /usr/share/mc/skins/
 	install_mc_extensions
+	install_ssh_wrapper
 
 	for user in $(ls /home); do
 		if id "$user" >/dev/null 2>&1; then
