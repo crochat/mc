@@ -1,0 +1,8 @@
+{
+  "schema_version": "base.config.v1",
+  "tools": [
+    "claude-code",
+    "agents-md"
+  ],
+  "language": "en"
+}

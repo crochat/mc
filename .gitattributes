@@ -1,0 +1,7 @@
+# Normalised line endings: one and the same file read on Windows, macOS and Linux.
+* text=auto
+
+# Scripts: LF required (a CRLF shebang does not execute).
+*.sh text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
